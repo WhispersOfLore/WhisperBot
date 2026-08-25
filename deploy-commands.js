@@ -1,5 +1,17 @@
 require("dotenv").config();
 
+const { loadDiscordToken } = require("./config/discordCredentials");
+const discordToken = loadDiscordToken();
+const missingEnvironment = [];
+
+if (!discordToken) missingEnvironment.push("DISCORD_TOKEN or DISCORD_TOKEN_FILE");
+if (!process.env.GUILD_ID) missingEnvironment.push("GUILD_ID");
+
+if (missingEnvironment.length > 0) {
+    console.error(`Missing required environment variables: ${missingEnvironment.join(", ")}`);
+    process.exit(1);
+}
+
 const fs = require("fs");
 const path = require("path");
 const { REST, Routes } = require("discord.js");
@@ -105,8 +117,6 @@ for (const folder of commandFolders) {
 
 const contextCommandCount = commands.filter(c => c.type === 2).length;
 
-console.log("CLIENT ID:", process.env.CLIENT_ID);
-console.log("GUILD ID:", process.env.GUILD_ID);
 console.log("COMMAND COUNT:", commands.length);
 console.log(`USER (context menu) COMMAND COUNT: ${contextCommandCount} / 15 max`);
 
@@ -122,19 +132,36 @@ if (contextCommandCount > 15) {
 }
 
 const rest = new REST({ version: "10" })
-    .setToken(process.env.DISCORD_TOKEN);
+    .setToken(discordToken);
+
+async function resolveClientId() {
+    if (process.env.CLIENT_ID) return process.env.CLIENT_ID;
+
+    const response = await fetch("https://discord.com/api/v10/oauth2/applications/@me", {
+        headers: {
+            Authorization: `Bot ${discordToken}`,
+            "User-Agent": "WhisperBot command registration"
+        }
+    });
+
+    if (!response.ok) {
+        throw new Error(`Could not discover Discord application ID (HTTP ${response.status})`);
+    }
+
+    const application = await response.json();
+    return application.id;
+}
 
 async function deployCommands() {
+    console.log("Refreshing slash commands...");
 
-    try {
+    const clientId = await resolveClientId();
 
-        console.log("Refreshing slash commands...");
-
-        await rest.put(
+    await rest.put(
 
             Routes.applicationGuildCommands(
 
-                process.env.CLIENT_ID,
+                clientId,
                 process.env.GUILD_ID
 
             ),
@@ -145,16 +172,13 @@ async function deployCommands() {
 
             }
 
-        );
+    );
 
-        console.log("✅ Slash commands registered!");
-
-    } catch (error) {
-
-        console.error(error);
-
-    }
+    console.log("✅ Slash commands registered!");
 
 }
 
-deployCommands();
+deployCommands().catch(error => {
+    console.error("❌ Slash command registration failed:", error.message);
+    process.exitCode = 1;
+});
