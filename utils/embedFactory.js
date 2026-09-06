@@ -882,6 +882,84 @@ function inventoryEmbed(username, items, avatarURL) {
 }
 
 
+// /crate
+
+function crateOverviewEmbed(username, crate, keyBalance) {
+    const totalWeight = crate.rewards.reduce((sum, reward) => sum + reward.weight, 0);
+    const rewardLines = crate.rewards.map(reward => {
+        const chance = (reward.weight / totalWeight) * 100;
+        return `${reward.emoji} **${reward.name}** — ${chance.toFixed(chance % 1 === 0 ? 0 : 1)}%`;
+    });
+
+    const embed = new EmbedBuilder()
+        .setTitle(`🗝️ ${crate.name}`)
+        .setColor(COLORS.GOLD)
+        .setDescription(
+            `The Traveling Merchant's key turns in an ancient lock.\n\n` +
+            `**${username}'s Keys:** ${keyBalance}\n` +
+            `**Key Price:** ${crate.price.toLocaleString()} coins\n` +
+            `**Daily Purchase Limit:** ${crate.dailyPurchaseLimit}\n\n` +
+            `Purchase in Discord, then use \`/crate open\` to deliver one key to your linked Minecraft account. Open the physical crate at spawn.\n\n` +
+            `**Published Minecraft Rewards**\n${rewardLines.join("\n")}`
+        )
+        .setFooter({ text: "WhisperBot • Discord to Minecraft" })
+        .setTimestamp();
+
+    return withThumbnail(embed, "mystery_box");
+}
+
+function crateOpenedEmbed(username, result) {
+    const embed = new EmbedBuilder()
+        .setTitle("✅ Minecraft Crate Key Delivered!")
+        .setColor(COLORS.SUCCESS)
+        .setDescription(
+            `**${username}**, one Discord crate key was delivered to Minecraft account ` +
+            `**${result.receipt.minecraftUsername}**.\n\n` +
+            `🎮 Minecraft Discord-crate keys: **${result.receipt.resultingBalance}**\n` +
+            `🗝️ Discord keys waiting: **${result.keyBalance}**\n\n` +
+            `Go to the **Discord & Vote Rewards Crate at spawn** to open it.`
+        )
+        .setFooter({ text: "WhisperBot • Discord to Minecraft" })
+        .setTimestamp();
+
+    return withThumbnail(embed, "mystery_box");
+}
+
+function crateNoKeyEmbed(crate) {
+    const embed = new EmbedBuilder()
+        .setTitle("🔒 The Whisper Crate Is Sealed")
+        .setColor(COLORS.WARNING)
+        .setDescription(
+            `You need a **${crate.keyName}** to open this crate.\n\n` +
+            `Visit \`/shop\` to purchase one for **${crate.price.toLocaleString()} coins**.`
+        )
+        .setFooter({ text: "WhisperBot • Discord Crates" })
+        .setTimestamp();
+
+    return withThumbnail(embed, "mystery_box");
+}
+
+function crateErrorEmbed(reason, crate = { price: 5000 }) {
+    const linkRequired = reason === "minecraft_link_required";
+    const pending = reason === "delivery_pending";
+    const unavailable = reason === "bridge_unavailable";
+    const embed = new EmbedBuilder()
+        .setTitle(linkRequired ? "🔗 Link Minecraft First" : pending ? "⏳ Delivery Pending" : "⚠️ Delivery Unavailable")
+        .setColor(linkRequired ? COLORS.WARNING : pending ? COLORS.INFO : COLORS.ERROR)
+        .setDescription(
+            linkRequired
+                ? "In Minecraft, run `/discord link` and complete the link in Discord. Join the server once, then use `/crate open` again. Your Discord key was returned."
+                : pending
+                    ? "The request may still be reaching Minecraft. Your key is safely reserved; use `/crate open` again shortly to check the same delivery."
+                    : `The Minecraft bridge is not ready. Your key was not consumed. You can retry later; keys cost ${crate.price.toLocaleString()} coins in \`/shop\`.`
+        )
+        .setFooter({ text: "WhisperBot • Discord to Minecraft" })
+        .setTimestamp();
+
+    return withThumbnail(embed, "mystery_box");
+}
+
+
 // /help
 function helpEmbed() {
 
@@ -919,6 +997,8 @@ function helpEmbed() {
                 name: "💰 Economy & Games",
                 value:
                     "🎒 `/inventory` — View your inventory\n" +
+                    "🕊️ `/shop` — Visit the Whisper Marketplace\n" +
+                    "🗝️ `/crate view` / `/crate open` — View rewards or send a key to Minecraft\n" +
                     "🎣 `/fish` — Go fishing\n" +
                     "🎰 `/bet` — Open the Gambling Hall\n" +
                     "🎯 `/highlow amount` — Bet against the dealer\n" +
@@ -3143,6 +3223,14 @@ module.exports = {
     activeQuestsEmbed,
 
     inventoryEmbed,
+
+    crateOverviewEmbed,
+
+    crateOpenedEmbed,
+
+    crateNoKeyEmbed,
+
+    crateErrorEmbed,
 
     helpEmbed,
 

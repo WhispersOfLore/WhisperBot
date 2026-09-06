@@ -1,7 +1,16 @@
 const Database = require("better-sqlite3");
 
 
-const db = new Database("whisperbot.db");
+const dbPath = process.env.WHISPERBOT_DB_PATH || "whisperbot.db";
+const db = new Database(dbPath);
+
+// WhisperBot is intentionally a single-replica SQLite service. WAL keeps
+// reads responsive while a purchase/opening transaction is being committed,
+// and busy_timeout turns brief lock contention into a bounded wait instead of
+// a player-facing failure.
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+db.pragma("busy_timeout = 5000");
 
 
 db.prepare(`
@@ -182,10 +191,27 @@ CREATE TABLE IF NOT EXISTS user_daily_missions (
 
     assigned_date TEXT,
 
+    completed_at TEXT,
+
     PRIMARY KEY (user_id, mission_id)
 
 )
 `).run();
+
+// Self-healing migration for databases created before mission completion
+// timestamps were added. Keep this in normal startup instead of relying on a
+// one-off migration script so every deployed database reaches the schema the
+// services query.
+const dailyMissionColumns = new Set(
+    db.pragma("table_info(user_daily_missions)").map(column => column.name)
+);
+
+if (!dailyMissionColumns.has("completed_at")) {
+    db.prepare(`
+        ALTER TABLE user_daily_missions
+        ADD COLUMN completed_at TEXT
+    `).run();
+}
 
 db.prepare(`
 CREATE TABLE IF NOT EXISTS bot_settings (
@@ -668,6 +694,100 @@ db.prepare(`
 db.prepare(`
     CREATE INDEX IF NOT EXISTS idx_numerology_mistakes_user
     ON numerology_mistakes (user_id, occurred_at)
+`).run();
+
+
+// ---------------------------------------------------------------------
+// Whisper Marketplace + Discord crates
+// ---------------------------------------------------------------------
+
+db.prepare(`
+    CREATE TABLE IF NOT EXISTS shop_purchases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        interaction_id TEXT,
+        guild_id TEXT,
+        user_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        item_name TEXT,
+        price INTEGER,
+        quantity INTEGER,
+        total_price INTEGER,
+        purchased_at TEXT
+    )
+`).run();
+
+for (const column of [
+    "interaction_id TEXT",
+    "guild_id TEXT"
+]) {
+    try {
+        db.prepare(`
+            ALTER TABLE shop_purchases
+            ADD COLUMN ${column}
+        `).run();
+    } catch (e) {
+        // Column already exists — nothing to do.
+    }
+}
+
+db.prepare(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_shop_purchases_interaction
+    ON shop_purchases (interaction_id)
+    WHERE interaction_id IS NOT NULL
+`).run();
+
+db.prepare(`
+    CREATE INDEX IF NOT EXISTS idx_shop_purchases_user_item_date
+    ON shop_purchases (user_id, item_id, purchased_at)
+`).run();
+
+db.prepare(`
+    CREATE TABLE IF NOT EXISTS crate_key_balances (
+        user_id TEXT NOT NULL,
+        key_type TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, key_type)
+    )
+`).run();
+
+db.prepare(`
+    CREATE TABLE IF NOT EXISTS crate_openings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        interaction_id TEXT NOT NULL UNIQUE,
+        guild_id TEXT,
+        user_id TEXT NOT NULL,
+        key_type TEXT NOT NULL,
+        reward_id TEXT NOT NULL,
+        reward_type TEXT NOT NULL,
+        reward_amount INTEGER NOT NULL DEFAULT 1,
+        opened_at TEXT NOT NULL
+    )
+`).run();
+
+db.prepare(`
+    CREATE INDEX IF NOT EXISTS idx_crate_openings_user_date
+    ON crate_openings (user_id, opened_at)
+`).run();
+
+db.prepare(`
+    CREATE TABLE IF NOT EXISTS minecraft_crate_deliveries (
+        order_id TEXT PRIMARY KEY,
+        interaction_id TEXT NOT NULL UNIQUE,
+        guild_id TEXT,
+        user_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'failed')),
+        receipt_json TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+`).run();
+
+db.prepare(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_minecraft_crate_deliveries_pending_user
+    ON minecraft_crate_deliveries (user_id)
+    WHERE status = 'pending'
 `).run();
 
 

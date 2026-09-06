@@ -3,6 +3,7 @@
 # =========================
 .env
 .env.*
+!.env.example
 
 # =========================
 # Dependencies
@@ -60,3 +61,5 @@ desktop.ini
 *.pid
 *.seed
 *.tgz
+# Archive backups
+*.zip
